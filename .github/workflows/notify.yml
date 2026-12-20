@@ -1,0 +1,68 @@
+name: notify
+
+# 毎朝 7:07(日本時間)に、IPO と株主優待クロスの予定を読んで GitHub Issue を更新する。
+#  - IPO カレンダー（自動更新）: BBの開始・締切前日・締切、抽選結果、購入締切、上場前日
+#  - 優待クロス カレンダー（自動更新）: SBI・楽天の売建開始、権利付最終日の前日と当日、現渡し
+# やることがある日はコメントで知らせる（GitHub の通知・メール・アプリに届く）。
+# 必要なのは GITHUB_TOKEN だけ（シークレットの登録は不要）。
+# 1つのジョブにまとめて、Actions の使用時間を1日1分程度に抑えている。
+on:
+  schedule:
+    - cron: "7 22 * * *"   # 22:07 UTC = 翌 7:07 JST
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Issue を更新せず、実行サマリーに出すだけ"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # 通知済みの記録(ipo_watch/state.json, yuutai_watch/state.json)をコミットする
+  issues: write
+
+concurrency:
+  group: notify
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: IPO schedule
+        id: ipo
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/ipo_watch.py ${{ inputs.dry_run && '--dry-run' || '' }}
+
+      - name: Shareholder-perk cross schedule
+        id: yuutai
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/yuutai_watch.py ${{ inputs.dry_run && '--dry-run' || '' }}
+
+      - name: Commit notified state
+        if: ${{ !inputs.dry_run }}
+        run: |
+          git config user.name "notify-bot"
+          git config user.email "actions@users.noreply.github.com"
+          for f in ipo_watch/state.json yuutai_watch/state.json; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "notify: update state"
+          git push
+
+      - name: Fail if a watcher failed
+        if: ${{ steps.ipo.outcome == 'failure' || steps.yuutai.outcome == 'failure' }}
+        run: |
+          echo "ipo=${{ steps.ipo.outcome }} yuutai=${{ steps.yuutai.outcome }}"
+          exit 1
