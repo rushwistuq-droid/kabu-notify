@@ -52,6 +52,7 @@ def picks_table(picks: list[Pick], limit: int = 20) -> str:
         if p.info and p.info.long_term:
             notes.append(f"長期: {p.info.long_term}")
         times = f"・年{p.info.times}回" if p.info and p.info.times else ""
+        links = " ".join(f"[{k}]({u})" for k, u in c.links.items())
         perk = p.perk_text or c.perk
         cost = (f"{yen(p.cost_yen)}円（貸株料{yen(p.lending_yen)}＋配当税{yen(p.tax_yen)}）"
                 f"<br>開始日に建てると {yen(p.cost_early_yen)}円")
@@ -65,13 +66,24 @@ def picks_table(picks: list[Pick], limit: int = 20) -> str:
         else:
             more = "-"
         lines.append(
-            f"| [{c.code}](https://96ut.com/stock/yutai.php?code={c.code}) | {c.name} {c.rating}<br>【{p.kind}】 | "
+            f"| {c.code} | {c.name} {c.rating}<br>【{p.kind}】<br>{links} | "
             f"{perk}（{p.shares:,}株{times}） | {capital} | {yen(p.value_yen)} | {cost} | "
             f"**{yen(p.net_yen)}** | {more} | {c.sbi or '×'} | {c.rakuten or '×'} | {' / '.join(notes)} |"
         )
     if len(picks) > limit:
         lines.append(f"\nほか {len(picks) - limit} 銘柄")
     return "\n".join(lines) + "\n"
+
+
+def split_tables(ok: list[Pick]) -> str:
+    """受け取りたい種類の表と、それ以外（自社券・割引券など）の表."""
+    pref = [p for p in ok if p.preferred]
+    other = [p for p in ok if not p.preferred]
+    out = picks_table(pref)
+    if other:
+        out += ("\n#### その他の種類（自社の優待券・割引券・食事券など。普段使う会社ならお得）\n\n"
+                + picks_table(other))
+    return out
 
 
 def held_line(held: list[Pick]) -> str:
@@ -88,7 +100,7 @@ def held_line(held: list[Pick]) -> str:
 NOTES = (
     "\n<sub>優待価値は銘柄ページの額面（「3,000円分」「5,000円相当」）。書かれていなければ 96ut.com の年間の換算 ÷ 年の回数。"
     "最低限の必要資金 = 優待がもらえる最低株数の買付代金 ＋ 信用売りの保証金30%（口座の保証金は最低30万円）。最低限の費用 = 貸株料（権利付最終日に建てた場合。年率は config.toml）＋ 配当の税差（前年同期の配当 × 株数 × 20.315%、"
-    "Yahoo Finance）。株数を増やすと費用は比例して増えるが、優待は段階的にしか増えない（増えない銘柄も多い）。売買手数料は SBI・楽天とも無料の前提。在庫は前日夜時点で、注文前に証券会社の画面で確認すること。</sub>\n"
+    "Yahoo Finance）。優待の詳しい中身は各銘柄の［公式］（会社の優待ページ）・［96ut］・［Yahoo］で確認できる。株数を増やすと費用は比例して増えるが、優待は段階的にしか増えない（増えない銘柄も多い）。売買手数料は SBI・楽天とも無料の前提。在庫は前日夜時点で、注文前に証券会社の画面で確認すること。</sub>\n"
 )
 
 
@@ -106,7 +118,7 @@ def render_events(events: list[Event], picks: dict[date, tuple[list[Pick], list[
             ok = [p for p in ok if p.c.sbi_ok]
         if e.kind == "rakuten_open":
             ok = [p for p in ok if p.c.rakuten_ok]
-        out.append(picks_table(ok) + held_line(held))
+        out.append(split_tables(ok) + held_line(held))
     return "\n".join(out) + NOTES
 
 
@@ -121,7 +133,7 @@ def render_board(rds: list[RecordDate], today: date, picks: dict[date, tuple[lis
         lines.append(f"| {d(rd.record)} | {rd.count} | {d(rd.sbi_start)} | {d(rd.rakuten_start)} | {d(rd.last_day)} | {rd.gyaku_days} |")
     for rec, (ok, held) in sorted(picks.items()):
         lines.append(f"\n## {d(rec)} 権利のクロス候補（在庫あり）\n")
-        lines.append(picks_table(ok) + held_line(held))
+        lines.append(split_tables(ok) + held_line(held))
     if not picks:
         lines.append("\n（いま売建期間中の権利日はなし。開始の3日前から候補を表示）\n")
     return "\n".join(lines) + NOTES

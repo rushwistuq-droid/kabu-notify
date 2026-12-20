@@ -49,6 +49,8 @@ def test_parse_list_inventory_and_regulation():
     assert (v.name, v.perk, v.rating, v.unit) == ("ビジョン", "自社サービス利用券", "A", 100)
     assert (v.need_yen, v.yield_pct) == (112600, 10.69)
     assert v.sbi == "短期・◎余裕" and v.rakuten == "3,400" and v.sbi_ok and v.rakuten_ok
+    assert v.ir_url == "https://www.vision-net.co.jp/ir/benefit.html"
+    assert list(v.links) == ["公式", "96ut", "Yahoo"]
     assert round(v.perk_value_yen) == 12037
     f = by["2211"]  # 不二家: SBI 売り切れ・楽天 0 株・新規売停止
     assert not f.sbi_ok and not f.rakuten_ok and "新規売停止" in f.regulation
@@ -77,7 +79,9 @@ def test_perk_kind_and_settings():
 
 def test_prefilter_and_rank():
     # 既定: 小林製薬（自社製品詰合せ・東P）だけ。食事券・自社サービス券・在庫なしは落ちる
-    assert {c.code for c in prefilter(_list(), Settings(min_yield_pct=1.0))} == {"4967"}
+    assert {c.code for c in prefilter(_list(), Settings(min_yield_pct=1.0, show_other_kinds=False))} == {"4967"}
+    # 既定では種類が合わなくても残す（自社券でも、普段使う会社なら中身を見たい）
+    assert {c.code for c in prefilter(_list(), Settings(min_yield_pct=1.0))} == {"3097", "4967", "9416"}
     s = ALLOW
     cands = prefilter(_list(), s)
     assert {c.code for c in cands} == {"3097", "4967", "9416"}
@@ -135,8 +139,10 @@ def test_value_per_record_and_best_tier():
     k = next(c for c in _list() if c.code == "4967")
     kp = make_pick(k, dec, Settings(), _stock("4967"), 60.0)
     assert kp.best is None and kp.kind == "食品・製品" and kp.excluded == ""  # 単元より上の段階がない
-    vp = make_pick(c, dec, Settings(), _stock("9416"), 30.0)
-    assert vp.excluded == "100株でもらえるのは対象外の優待"  # 自社サービス券は既定では外す
+    vp = make_pick(c, dec, Settings(show_other_kinds=False), _stock("9416"), 30.0)
+    assert vp.excluded == "100株でもらえるのは対象外の優待"
+    vo = make_pick(c, dec, Settings(), _stock("9416"), 30.0)
+    assert vo.excluded == "" and not vo.preferred and vo.kind == "対象外"  # 「その他の種類」の表に出る  # 自社サービス券は既定では外す
 
 
 def test_minimum_shares_above_unit():
@@ -227,4 +233,5 @@ def test_script_dry_run_from_files(tmp_path):
         capture_output=True, text=True, check=True,
     ).stdout
     assert "今日が権利付最終日" in out and "4967" in out and "【食品・製品】" in out
-    assert "9416" not in out  # 自社サービス券は既定の種類に入らない
+    assert "その他の種類" in out and "9416" in out  # 自社サービス券は「その他」の表に中身つきで出る
+    assert "[公式](https://www.vision-net.co.jp/ir/benefit.html)" in out

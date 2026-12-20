@@ -88,6 +88,17 @@ class Candidate:
     regulation: str         # 信用規制の注記（なければ空）
     sbi: str | None         # 例: "短期・◎余裕" / None=扱いなし
     rakuten: str | None     # 例: "19,900"（残り株数）/ None=扱いなし
+    ir_url: str = ""        # 会社公式の株主優待ページ（96ut の一覧のリンク）
+
+    @property
+    def links(self) -> dict[str, str]:
+        """優待の中身を確かめるページ."""
+        out = {}
+        if self.ir_url:
+            out["公式"] = self.ir_url
+        out["96ut"] = f"https://96ut.com/stock/yutai.php?code={self.code}"
+        out["Yahoo"] = f"https://finance.yahoo.co.jp/quote/{self.code}.T/incentive"
+        return out
 
     @property
     def sbi_ok(self) -> bool:
@@ -141,6 +152,7 @@ def parse_list(html: str) -> list[Candidate]:
             regulation=reg.group(1).strip() if reg else "",
             sbi=f"{sbi.group(1)}・{sbi.group(2)}" if sbi else None,
             rakuten=rak.group(1) if rak else None,
+            ir_url=next((h for h in r[3].hrefs if h.startswith("http") and "96ut.com" not in h), ""),
         ))
     return out
 

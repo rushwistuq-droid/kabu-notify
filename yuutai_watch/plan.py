@@ -38,6 +38,7 @@ class Settings:
     lead_days: int = 3             # 売建開始日の何日前に予告するか
     kinds: list[str] = field(default_factory=lambda: ["金券", "選べる", "食品・製品"])  # 受け取る優待の種類
     food_markets: list[str] = field(default_factory=lambda: ["東P"])  # 「食品・製品」はこの市場の会社だけ（大手の目安）
+    show_other_kinds: bool = True  # 種類が合わなくても、手取り目安を満たせば「その他」として中身を見せる
     allow_codes: list[str] = field(default_factory=list)  # 種類に関係なく候補にする銘柄
     deny_codes: list[str] = field(default_factory=list)   # 候補にしない銘柄
 
@@ -66,6 +67,7 @@ class Pick:
     kind: str = ""              # 金券 / 選べる / 食品・製品 / 対象外（単元でもらえるものから判定）
     excluded: str = ""          # 候補から外す理由（空なら候補）
     shares: int = 100           # クロスする株数（優待がもらえる最低株数）
+    preferred: bool = True      # 受け取りたい種類（金券・選べる・食品・製品）か
 
     @property
     def capital_yen(self) -> float | None:
@@ -116,7 +118,9 @@ def prefilter(cands: list[Candidate], s: Settings) -> list[Candidate]:
     for c in cands:
         if not _available(c, s.brokers):
             continue
-        if not s.accepts(perk_kind(c.perk), c.market, c.code):
+        if c.code in s.deny_codes:
+            continue
+        if not s.show_other_kinds and not s.accepts(perk_kind(c.perk), c.market, c.code):
             continue
         if c.yield_pct is not None and c.yield_pct < s.min_yield_pct:
             continue  # 利回り不明（96ut が換算していない）は銘柄ページの金額で判断する
@@ -145,9 +149,10 @@ def make_pick(c: Candidate, rd: RecordDate, s: Settings, info: StockInfo | None,
     value = min(vals) if vals else None
     if perk.startswith("⚠保有期間"):
         value = None  # 96ut の換算は長期保有の分を含むことがあるので、手取りは出さない
+    preferred = s.accepts(kind, c.market, c.code)
     if held:
         excluded = "継続保有の条件"
-    elif not s.accepts(kind, c.market, c.code):
+    elif not preferred and not s.show_other_kinds:
         excluded = f"{shares}株でもらえるのは{kind}の優待"
     else:
         excluded = ""
@@ -168,7 +173,7 @@ def make_pick(c: Candidate, rd: RecordDate, s: Settings, info: StockInfo | None,
                 best = t
     return Pick(
         c=c, info=info, perk_text=perk, holding_required=held, best=best, kind=kind, excluded=excluded,
-        shares=shares,
+        shares=shares, preferred=preferred,
         value_yen=None if value is None else round(value),
         dividend=dividend,
         lending_yen=lending,

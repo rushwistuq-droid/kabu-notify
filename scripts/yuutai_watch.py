@@ -36,13 +36,13 @@ CONFIG = ROOT / "yuutai_watch" / "config.toml"
 STATE = ROOT / "yuutai_watch" / "state.json"
 LABEL, TITLE = "yuutai-watch", "優待クロス カレンダー（自動更新）"
 STOCK_TTL_DAYS = 60   # 継続保有条件はめったに変わらないので、60日は読み直さない
-MAX_STOCK_FETCH = 80  # 1回に読む銘柄ページの上限（残りは翌日。3月は候補が多い）
+MAX_STOCK_FETCH = 120  # 1回に読む銘柄ページの上限（残りは翌日。3月は候補が多い）
 
 
 def load_settings() -> tuple[Settings, str]:
     cfg = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
     keys = ("brokers", "min_yield_pct", "max_need_yen", "min_net_yen", "lending_rate", "lead_days",
-            "kinds", "food_markets", "allow_codes", "deny_codes")
+            "kinds", "food_markets", "show_other_kinds", "allow_codes", "deny_codes")
     s = Settings(**{k: cfg[k] for k in keys if k in cfg})
     return s, str(cfg.get("mention", "")).strip()
 
