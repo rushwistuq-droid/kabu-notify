@@ -69,6 +69,8 @@ def test_perk_kind_and_settings():
     assert perk_kind("カタログギフト・施設利用券") == "選べる"
     assert perk_kind("自社製品詰合せ") == "食品・製品"
     assert perk_kind("優待食事券") == "対象外" and perk_kind("自社サービス利用券") == "対象外"
+    assert perk_kind("株主優待ポイント https://saibugas.premium-yutaiclub.jp/") == "選べる"
+    assert perk_kind("Vポイント: 5,000円相当") == "金券"
     s = Settings()
     assert s.accepts("金券", "東S", "1111") and s.accepts("食品・製品", "東P", "1111")
     assert not s.accepts("食品・製品", "東S", "1111")  # 食品・製品は大手（東P）だけ
@@ -165,6 +167,16 @@ def test_minimum_shares_above_unit():
     p.perk_text = ""  # 額面が読めないときは 96ut の換算 ÷ 年の回数
     nodesc = make_pick(c, rd, Settings(), None, 10.0)
     assert nodesc.value_yen == round(415500 * 4.78 / 100)
+
+
+def test_discount_only_perk_has_no_value_and_unit_floor():
+    from yuutai_watch.parse import Candidate
+    html = ('<div class="AXSNhG_IncentiveDetail__detailBox"><p class="AXSNhG_IncentiveDetail__text">割引</p>'
+            '<table><tr><th scope="row">1株以上</th><td>オーダー製品20%OFFクーポン券：1枚</td></tr></table></div>')
+    c = Candidate("1518", "三井松島", "割引券", "東P", "貸借", 2970.0, 100, 2970.0, 400.0, "B", "", "短期・◎余裕", None)
+    rd = next(r for r in _cal() if r.record == date(2026, 3, 31))
+    p = make_pick(c, rd, Settings(), parse_stock(html), None)
+    assert p.shares == 100 and p.value_yen is None  # 「1株以上」でも単元未満ではクロスしない。割引券は価値を出さない
 
 
 def test_holding_rule_written_inside_rows():

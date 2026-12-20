@@ -14,8 +14,8 @@ TAX = 0.20315  # 配当の源泉税。売り側は配当相当額を全額払い
 # 優待の種類。自社券・割引券・食事券など、使い道が限られるものは「対象外」
 KINDS = [
     ("金券", re.compile(r"QUO|クオ|ギフトカード|商品券|図書カード|おこめ券|おこめギフト|お米券|デジタルギフト|"
-                       r"電子マネー|Amazon|アマゾン|えらべるPay|PayPay|ギフトコード|現金")),
-    ("選べる", re.compile(r"カタログ|選べる|えらべる|選択|プレミアム優待倶楽部")),
+                       r"電子マネー|Amazon|アマゾン|えらべるPay|PayPay|ギフトコード|現金|Vポイント|楽天ポイント|dポイント|Ponta")),
+    ("選べる", re.compile(r"カタログ|選べる|えらべる|選択|プレミアム優待倶楽部|premium-yutaiclub")),
     ("食品・製品", re.compile(r"お米|ブランド米|ミネラルウォーター|自社製品|自社商品|商品詰|製品詰|食品|飲料|特産品|"
                           r"自社グループ商品|自社グループ製品|詰め合わせ|詰合せ")),
 ]
@@ -132,7 +132,7 @@ def prefilter(cands: list[Candidate], s: Settings) -> list[Candidate]:
 
 def make_pick(c: Candidate, rd: RecordDate, s: Settings, info: StockInfo | None, dividend: float | None) -> Pick:
     month = rd.record.month
-    shares = (info.min_shares(month) if info else None) or c.est_shares
+    shares = max(c.unit, (info.min_shares(month) if info else None) or c.est_shares)
     amount = (c.price * shares) if c.price else (c.need_yen or 0)
     rate = amount * s.lending_rate / 365
     rak_ok = c.rakuten_ok and (_num_or_none(c.rakuten) is None or _num_or_none(c.rakuten) >= shares)
@@ -140,11 +140,13 @@ def make_pick(c: Candidate, rd: RecordDate, s: Settings, info: StockInfo | None,
                               (rd.rakuten_start, rak_ok and "楽天" in s.brokers)) if d and ok]
     early_days = (rd.last_day - min(starts)).days + rd.gyaku_days if starts else rd.gyaku_days
     perk, held = info.perk_for(month, shares) if info else ("", False)
-    kind = perk_kind(perk) if perk else perk_kind(c.perk)
+    kind = perk_kind(f"{perk or c.perk} {c.ir_url}")  # URL: プレミアム優待倶楽部のポイント優待
     # 1回分の価値: 銘柄ページの額面（「3,000円分」「5,000円相当」）と、96ut の年間の換算 ÷ 年の回数。
     # 両方あれば小さい方（どちらも読み違えることがあるので控えめに）
     face = info.face_value(month, shares) if info and perk and not held and not perk.startswith("⚠") else None
     est = None if c.perk_value_yen is None else c.perk_value_yen / (info.times if info and info.times else 1)
+    if face is None and re.search(r"割引|[%％]|OFF", perk):
+        est = None  # 割引券だけの優待は 96ut の換算が当てにならない（使う額しだい）
     vals = [v for v in (face, est) if v]
     value = min(vals) if vals else None
     if perk.startswith("⚠保有期間"):
