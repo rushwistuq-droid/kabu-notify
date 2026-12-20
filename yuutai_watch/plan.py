@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from yuutai_watch.parse import Candidate, RecordDate, StockInfo, yen_in
+from yuutai_watch.parse import Candidate, RecordDate, StockInfo
 
 MARGIN = 0.30  # 信用取引の委託保証金率（最低30万円）
 TAX = 0.20315  # 配当の源泉税。売り側は配当相当額を全額払い、買い側は税引き後を受け取る
@@ -31,7 +31,7 @@ def perk_kind(text: str) -> str:
 @dataclass
 class Settings:
     brokers: list[str] = field(default_factory=lambda: ["SBI", "楽天"])
-    min_yield_pct: float = 1.0     # 96ut の優待利回りがこれ以上
+    min_yield_pct: float = 0.3     # 96ut の優待利回り（年間）がこれ以上。最終判断は手取り目安で
     max_need_yen: float = 0        # 必要資金の上限（0 = 上限なし）
     min_net_yen: float = 500       # 優待価値 − 貸株料 − 配当の税差 の目安がこれ以上
     lending_rate: float = 0.039    # 一般信用(短期)の貸株料・年率の目安（証券会社の最新値で要確認）
@@ -61,15 +61,24 @@ class Pick:
     dividend: float | None  # 前年同じ権利日の1株配当（不明なら None）
     lending_yen: float      # 権利付最終日に建てた場合の貸株料の目安
     lending_early_yen: float  # 売建開始日に建てた場合の貸株料の目安（在庫が早く無くなる銘柄向け）
-    tax_yen: float          # 配当にかかる税の差（配当 × 単元 × 20.315%）
+    tax_yen: float          # 配当にかかる税の差（配当 × 株数 × 20.315%）
     best: "Tier | None" = None  # 単元より多い株数で、手取り目安が単元より大きくなる最良の段階
     kind: str = ""              # 金券 / 選べる / 食品・製品 / 対象外（単元でもらえるものから判定）
     excluded: str = ""          # 候補から外す理由（空なら候補）
+    shares: int = 100           # クロスする株数（優待がもらえる最低株数）
 
     @property
     def capital_yen(self) -> float | None:
         """最低限の必要資金: 現物の買付代金 ＋ 信用売りの保証金（売建代金の30%）。口座の保証金は最低30万円."""
-        return None if self.c.need_yen is None else self.c.need_yen * (1 + MARGIN)
+        amount = self.amount_yen
+        return None if amount is None else amount * (1 + MARGIN)
+
+    @property
+    def amount_yen(self) -> float | None:
+        """買付代金（現在値 × 株数。現在値がなければ 96ut の必要資金）."""
+        if self.c.price:
+            return self.c.price * self.shares
+        return self.c.need_yen
 
     @property
     def cost_yen(self) -> float:
@@ -118,47 +127,60 @@ def prefilter(cands: list[Candidate], s: Settings) -> list[Candidate]:
 
 
 def make_pick(c: Candidate, rd: RecordDate, s: Settings, info: StockInfo | None, dividend: float | None) -> Pick:
-    need = c.need_yen or 0
-    rate = need * s.lending_rate / 365
+    month = rd.record.month
+    shares = (info.min_shares(month) if info else None) or c.est_shares
+    amount = (c.price * shares) if c.price else (c.need_yen or 0)
+    rate = amount * s.lending_rate / 365
+    rak_ok = c.rakuten_ok and (_num_or_none(c.rakuten) is None or _num_or_none(c.rakuten) >= shares)
     starts = [d for d, ok in ((rd.sbi_start, c.sbi_ok and "SBI" in s.brokers),
-                              (rd.rakuten_start, c.rakuten_ok and "楽天" in s.brokers)) if d and ok]
+                              (rd.rakuten_start, rak_ok and "楽天" in s.brokers)) if d and ok]
     early_days = (rd.last_day - min(starts)).days + rd.gyaku_days if starts else rd.gyaku_days
-    perk, held = info.perk_for(rd.record.month, c.unit) if info else ("", False)
-    annual = c.perk_value_yen
-    value = None if annual is None else annual / (info.times if info and info.times else 1)
+    perk, held = info.perk_for(month, shares) if info else ("", False)
     kind = perk_kind(perk) if perk else perk_kind(c.perk)
-    if value is None and perk and kind == "金券":
-        value = yen_in(perk)  # 96ut の換算がない金券は額面で
+    # 1回分の価値: 銘柄ページの額面（「3,000円分」「5,000円相当」）と、96ut の年間の換算 ÷ 年の回数。
+    # 両方あれば小さい方（どちらも読み違えることがあるので控えめに）
+    face = info.face_value(month, shares) if info and perk and not held and not perk.startswith("⚠") else None
+    est = None if c.perk_value_yen is None else c.perk_value_yen / (info.times if info and info.times else 1)
+    vals = [v for v in (face, est) if v]
+    value = min(vals) if vals else None
     if perk.startswith("⚠保有期間"):
         value = None  # 96ut の換算は長期保有の分を含むことがあるので、手取りは出さない
     if held:
         excluded = "継続保有の条件"
     elif not s.accepts(kind, c.market, c.code):
-        excluded = f"単元でもらえるのは{kind}の優待"
+        excluded = f"{shares}株でもらえるのは{kind}の優待"
     else:
         excluded = ""
     lending = round(rate * max(rd.gyaku_days, 1))
-    tax = round((dividend or 0) * c.unit * TAX)
+    tax = round((dividend or 0) * shares * TAX)
     best = None
-    unit_yen = yen_in(perk) if perk and not held else None
-    if info and value is not None and unit_yen:
+    base_yen = face
+    if info and value is not None and base_yen:
         base_net = value - lending - tax
-        for n, text in info.tiers_for(rd.record.month):
-            ty = yen_in(text)
-            if n <= c.unit or not ty:
+        per_share = amount / shares
+        for n, text in info.tiers_for(month):
+            ty = info.face_value(month, n)
+            if n <= shares or not ty:
                 continue
-            k = n / c.unit
-            t = Tier(n, text, round(value * ty / unit_yen), round((lending + tax) * k), need * k * (1 + MARGIN))
+            k = n / shares
+            t = Tier(n, text, round(value * ty / base_yen), round((lending + tax) * k), per_share * n * (1 + MARGIN))
             if t.net_yen > base_net and (best is None or t.net_yen > best.net_yen):
                 best = t
     return Pick(
         c=c, info=info, perk_text=perk, holding_required=held, best=best, kind=kind, excluded=excluded,
+        shares=shares,
         value_yen=None if value is None else round(value),
         dividend=dividend,
         lending_yen=lending,
         lending_early_yen=round(rate * max(early_days, 1)),
         tax_yen=tax,
     )
+
+
+def _num_or_none(text: str | None) -> float | None:
+    import re as _re
+    m = _re.search(r"[\d,]+", text or "")
+    return float(m.group().replace(",", "")) if m else None
 
 
 def rank(picks: list[Pick], s: Settings) -> tuple[list[Pick], list[Pick]]:

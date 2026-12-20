@@ -35,7 +35,7 @@ def picks_table(picks: list[Pick], limit: int = 20) -> str:
     if not picks:
         return "（条件に合う在庫ありの候補なし）\n"
     lines = [
-        "| コード | 銘柄 | もらえる優待（1回分） | 最低限の必要資金 | 優待価値 | 最低限の費用 | 手取り目安 | 株数を増やすと | SBI | 楽天 | 注意 |",
+        "| コード | 銘柄 | もらえる優待（最低株数・1回分） | 最低限の必要資金 | 優待価値 | 最低限の費用 | 手取り目安 | 株数を増やすと | SBI | 楽天 | 注意 |",
         "|---|---|---|--:|--:|---|--:|---|---|---|---|",
     ]
     for p in picks[:limit]:
@@ -55,18 +55,18 @@ def picks_table(picks: list[Pick], limit: int = 20) -> str:
         perk = p.perk_text or c.perk
         cost = (f"{yen(p.cost_yen)}円（貸株料{yen(p.lending_yen)}＋配当税{yen(p.tax_yen)}）"
                 f"<br>開始日に建てると {yen(p.cost_early_yen)}円")
-        capital = f"{yen(p.capital_yen)}<br><sub>買付{yen(c.need_yen)}＋保証金30%</sub>"
+        capital = f"{yen(p.capital_yen)}<br><sub>買付{yen(p.amount_yen)}＋保証金30%</sub>"
         if p.best:
             b = p.best
             more = (f"{b.shares:,}株: {b.text}<br>価値{yen(b.value_yen)}・費用{yen(b.cost_yen)}・"
                     f"手取り**{yen(b.net_yen)}**・資金{yen(b.capital_yen)}")
         elif p.perk_text and p.value_yen is not None:
-            more = "単元が最も効率的（増やすと費用だけ増える）"
+            more = "この株数が最も効率的（増やすと費用だけ増える）"
         else:
             more = "-"
         lines.append(
             f"| [{c.code}](https://96ut.com/stock/yutai.php?code={c.code}) | {c.name} {c.rating}<br>【{p.kind}】 | "
-            f"{perk}（{c.unit}株{times}） | {capital} | {yen(p.value_yen)} | {cost} | "
+            f"{perk}（{p.shares:,}株{times}） | {capital} | {yen(p.value_yen)} | {cost} | "
             f"**{yen(p.net_yen)}** | {more} | {c.sbi or '×'} | {c.rakuten or '×'} | {' / '.join(notes)} |"
         )
     if len(picks) > limit:
@@ -86,8 +86,8 @@ def held_line(held: list[Pick]) -> str:
 
 
 NOTES = (
-    "\n<sub>優待価値は 96ut.com の年間の換算 ÷ 年の回数（額面ベース。自社券・割引券は実際の価値より高く出やすい）。"
-    "最低限の必要資金 = 単元の買付代金 ＋ 信用売りの保証金30%（口座の保証金は最低30万円）。最低限の費用 = 貸株料（権利付最終日に建てた場合。年率は config.toml）＋ 配当の税差（前年同期の配当 × 単元 × 20.315%、"
+    "\n<sub>優待価値は銘柄ページの額面（「3,000円分」「5,000円相当」）。書かれていなければ 96ut.com の年間の換算 ÷ 年の回数。"
+    "最低限の必要資金 = 優待がもらえる最低株数の買付代金 ＋ 信用売りの保証金30%（口座の保証金は最低30万円）。最低限の費用 = 貸株料（権利付最終日に建てた場合。年率は config.toml）＋ 配当の税差（前年同期の配当 × 株数 × 20.315%、"
     "Yahoo Finance）。株数を増やすと費用は比例して増えるが、優待は段階的にしか増えない（増えない銘柄も多い）。売買手数料は SBI・楽天とも無料の前提。在庫は前日夜時点で、注文前に証券会社の画面で確認すること。</sub>\n"
 )
 

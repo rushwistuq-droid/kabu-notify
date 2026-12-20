@@ -101,6 +101,13 @@ class Candidate:
         return n is None or n >= self.unit
 
     @property
+    def est_shares(self) -> int:
+        """96ut の必要資金は「優待がもらえる最低株数 × 株価」なので、そこから最低株数を推定する."""
+        if not self.price or not self.need_yen:
+            return self.unit
+        return max(self.unit, round(self.need_yen / self.price / self.unit) * self.unit)
+
+    @property
     def perk_value_yen(self) -> float | None:
         if self.need_yen is None or self.yield_pct is None:
             return None
@@ -187,6 +194,29 @@ class StockInfo:
             return "（継続保有が条件）" + " / ".join(held), True
         return "", False
 
+    def face_value(self, month: int, shares: int) -> float | None:
+        """その株数で継続保有の条件なしにもらえるものの額面の合計（割引券・保有期間で変わるものは数えない）."""
+        total, found = 0.0, False
+        for b in self.boxes:
+            if b.holding or b.varies or (b.months and month not in b.months):
+                continue
+            fit = [r for r in b.rows if r[0] <= shares]
+            if not fit:
+                continue
+            text = max(fit)[1]
+            if re.search(r"割引|[%％]", text + b.title) and not re.search(r"円分|円相当", text):
+                continue
+            v = yen_in(text)
+            if v:
+                total += v
+                found = True
+        return total if found else None
+
+    def min_shares(self, month: int) -> int | None:
+        """その権利月に何かもらえる最低株数（継続保有の条件つきも含む）."""
+        ns = [n for b in self.boxes if not b.months or month in b.months for n, _ in b.rows]
+        return min(ns) if ns else None
+
     def tiers_for(self, month: int) -> list[tuple[int, str]]:
         """その権利月に、継続保有の条件なしでもらえるものを株数の段階ごとに（株数, 内容）."""
         boxes = [b for b in self.boxes if not b.holding and (not b.months or month in b.months)]
@@ -218,16 +248,23 @@ class StockInfo:
 YEN_RE = re.compile(r"([\d,]+)\s*円(?:分|相当)?(?:\s*[×xX]\s*(\d+)\s*(?:枚|冊|個|回))?")
 
 
+CHOICE_RE = re.compile(r"選択|選べ|いずれか|または|から1|コース|[A-EＡ-Ｅ①-⑤]\s*[：:]")
+
+
 def yen_in(text: str) -> float | None:
-    """内容の文の金額の合計（例: "3,000円分×3枚 ＋ 10,000円分×2枚" → 29,000）。金額が無ければ None."""
-    total, found = 0.0, False
-    for amt, cnt in YEN_RE.findall(text or ""):
+    """内容の文の金額（例: "3,000円分×3枚 ＋ 10,000円分×2枚" → 29,000）。金額が無ければ None.
+
+    「A：6,000円分 B：3,000円分」のような選択式は、合計ではなく一番高い選択肢の額にする.
+    """
+    text = re.sub(r"(?:購入)?上限(?:金額)?[：:]?\s*[\d,]+\s*円|[\d,]+\s*円(?:以上|まで|未満)", "", text or "")
+    amounts = []
+    for amt, cnt in YEN_RE.findall(text):
         v = float(amt.replace(",", "") or 0)
-        if v <= 0:
-            continue
-        total += v * (int(cnt) if cnt else 1)
-        found = True
-    return total if found else None
+        if v > 0:
+            amounts.append(v * (int(cnt) if cnt else 1))
+    if not amounts:
+        return None
+    return max(amounts) if CHOICE_RE.search(text) else sum(amounts)
 
 
 def _field(text: str, label: str) -> str:

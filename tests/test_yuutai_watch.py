@@ -77,7 +77,7 @@ def test_perk_kind_and_settings():
 
 def test_prefilter_and_rank():
     # 既定: 小林製薬（自社製品詰合せ・東P）だけ。食事券・自社サービス券・在庫なしは落ちる
-    assert {c.code for c in prefilter(_list(), Settings())} == {"4967"}
+    assert {c.code for c in prefilter(_list(), Settings(min_yield_pct=1.0))} == {"4967"}
     s = ALLOW
     cands = prefilter(_list(), s)
     assert {c.code for c in cands} == {"3097", "4967", "9416"}
@@ -89,11 +89,11 @@ def test_prefilter_and_rank():
     assert [p.c.code for p in held] == ["3097"]
     assert ok[0].c.code == "9416"
     p = ok[0]
-    assert p.lending_yen == round(112600 * 0.039 * 5 / 365)
+    assert p.lending_yen == round(1091 * 100 * 0.039 * 5 / 365)  # 買付代金は現在値 × 株数
     assert p.tax_yen == round(30 * 100 * 0.20315)
     assert p.value_yen == round(112600 * 10.69 / 100)  # 銘柄ページなし → 年の回数不明で年間分のまま
     assert p.net_yen == p.value_yen - p.lending_yen - p.tax_yen
-    assert p.capital_yen == 112600 * 1.3
+    assert p.capital_yen == 1091 * 100 * 1.3 and p.shares == 100
 
 
 def _stock(code):
@@ -117,6 +117,9 @@ def test_yen_in():
     assert yen_in("3,000円分×3枚 ＋ 10,000円分×2枚") == 29000
     assert yen_in("（1）5,000円相当の自社製品") == 5000
     assert yen_in("自社製品詰め合わせ") is None
+    assert yen_in("A～Cより選択: A：6,000円分 B：3,000円分 C：3,000円相当") == 6000  # 選択式は一番高いもの
+    assert yen_in("15%割引 ※購入上限金額：30,000円（税込）") is None
+    assert yen_in("3,000円以上のお買い上げで500円割引") == 500
 
 
 def test_value_per_record_and_best_tier():
@@ -124,16 +127,38 @@ def test_value_per_record_and_best_tier():
     dec = _dec(_cal())
     c = next(c for c in _list() if c.code == "9416")
     p = make_pick(c, dec, s, _stock("9416"), 30.0)
-    assert p.value_yen == round(112600 * 10.69 / 100 / 2)  # 年2回なので1回分は半分
+    assert p.value_yen == 6000  # 額面「3,000円分×2枚」と 96ut の年間換算 12,037円 ÷ 年2回 の小さい方
     assert p.perk_text.endswith("3,000円分×2枚")
     b = p.best
-    assert b.shares == 1000 and abs(b.value_yen - p.value_yen * 29000 / 6000) < 5
+    assert b.shares == 1000 and b.value_yen == 29000  # 1回分 × (29,000 / 6,000)
     assert b.cost_yen == (p.lending_yen + p.tax_yen) * 10 and b.net_yen > p.net_yen
     k = next(c for c in _list() if c.code == "4967")
     kp = make_pick(k, dec, Settings(), _stock("4967"), 60.0)
     assert kp.best is None and kp.kind == "食品・製品" and kp.excluded == ""  # 単元より上の段階がない
     vp = make_pick(c, dec, Settings(), _stock("9416"), 30.0)
-    assert vp.excluded.startswith("単元でもらえるのは対象外")  # 自社サービス券は既定では外す
+    assert vp.excluded == "100株でもらえるのは対象外の優待"  # 自社サービス券は既定では外す
+
+
+def test_minimum_shares_above_unit():
+    """優待が500株からの銘柄は、500株を基準に費用・資金・配当税を計算する."""
+    from yuutai_watch.parse import Candidate
+    html = ('<div class="AXSNhG_IncentiveDetail__detailBox"><p class="AXSNhG_IncentiveDetail__text">QUOカード</p>'
+            '<table><tr><th scope="row">500株以上</th><td>10,000円分</td></tr></table></div>'
+            '<div>優待回数：<span>年1回</span></div>')
+    info = parse_stock(html)
+    assert info.min_shares(1) == 500 and info.times == 1
+    c = Candidate("3662", "エイチーム", "QUOカード", "東P", "貸借", 843.0, 100, 415500.0, 4.78, "B", "",
+                  "短期・◎余裕", "5,000")
+    assert c.est_shares == 500
+    rd = next(r for r in _cal() if r.record == date(2026, 1, 31))
+    p = make_pick(c, rd, Settings(), info, 10.0)
+    assert p.shares == 500 and p.kind == "金券" and p.excluded == ""
+    assert p.perk_text == "QUOカード: 10,000円分"
+    assert p.amount_yen == 843 * 500 and p.tax_yen == round(10 * 500 * 0.20315)
+    assert p.value_yen == 10000  # 額面 10,000円と 96ut 換算（年1回 19,861円）の小さい方
+    p.perk_text = ""  # 額面が読めないときは 96ut の換算 ÷ 年の回数
+    nodesc = make_pick(c, rd, Settings(), None, 10.0)
+    assert nodesc.value_yen == round(415500 * 4.78 / 100)
 
 
 def test_holding_rule_written_inside_rows():
