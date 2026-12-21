@@ -19,6 +19,10 @@ on:
         description: "Issue を更新せず、実行サマリーに出すだけ"
         type: boolean
         default: false
+      ping:
+        description: "通知が届くか試す（IPO の Issue にメンション付きのテストコメントを1件送るだけ）"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # 通知済みの記録(ipo_watch/state.json, yuutai_watch/state.json)をコミットする
@@ -39,8 +43,25 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Notification test
+        if: ${{ inputs.ping }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os, tomllib
+          from ipo_watch.github import comment, ensure_issue, _call, LABEL
+          cfg = tomllib.load(open("ipo_watch/config.toml", "rb"))
+          repo = os.environ["GITHUB_REPOSITORY"]
+          found = _call("GET", f"/repos/{repo}/issues?state=open&labels={LABEL}&per_page=1")
+          num = found[0]["number"] if found else ensure_issue(repo, "（初期化中）")
+          comment(repo, num, f"@{cfg['mention']} 通知テストです。スマホに通知が届けば設定はOKです。")
+          print("posted test comment to issue", num)
+          PY
+
       - name: IPO schedule
         id: ipo
+        if: ${{ !inputs.ping }}
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -48,13 +69,14 @@ jobs:
 
       - name: Shareholder-perk cross schedule
         id: yuutai
+        if: ${{ !inputs.ping }}
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/yuutai_watch.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ github.event_name == 'schedule' && '--skip-if-done' || '' }}
 
       - name: Commit notified state
-        if: ${{ !inputs.dry_run }}
+        if: ${{ !inputs.dry_run && !inputs.ping }}
         run: |
           git config user.name "notify-bot"
           git config user.email "actions@users.noreply.github.com"
