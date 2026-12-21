@@ -1,6 +1,8 @@
 name: notify
 
-# 毎朝 7:07(日本時間)に、IPO と株主優待クロスの予定を読んで GitHub Issue を更新する。
+# 毎朝 5:23(日本時間)に、IPO と株主優待クロスの予定を読んで GitHub Issue を更新する。
+# GitHub の定期実行は混雑で数時間遅れることがあるので、6:41 と 7:53 にも予備で起動し、
+# その日すでに通知済みなら何もしない（同じ通知が二重に届かない）。
 #  - IPO カレンダー（自動更新）: BBの開始・締切前日・締切、抽選結果、購入締切、上場前日
 #  - 優待クロス カレンダー（自動更新）: SBI・楽天の売建開始、権利付最終日の前日と当日、現渡し
 # やることがある日はコメントで知らせる（GitHub の通知・メール・アプリに届く）。
@@ -8,7 +10,9 @@ name: notify
 # 1つのジョブにまとめて、Actions の使用時間を1日1分程度に抑えている。
 on:
   schedule:
-    - cron: "7 22 * * *"   # 22:07 UTC = 翌 7:07 JST
+    - cron: "23 20 * * *"  # 20:23 UTC = 翌 5:23 JST
+    - cron: "41 21 * * *"  # 予備 6:41 JST
+    - cron: "53 22 * * *"  # 予備 7:53 JST
   workflow_dispatch:
     inputs:
       dry_run:
@@ -40,14 +44,14 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python scripts/ipo_watch.py ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: python scripts/ipo_watch.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ github.event_name == 'schedule' && '--skip-if-done' || '' }}
 
       - name: Shareholder-perk cross schedule
         id: yuutai
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python scripts/yuutai_watch.py ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: python scripts/yuutai_watch.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ github.event_name == 'schedule' && '--skip-if-done' || '' }}
 
       - name: Commit notified state
         if: ${{ !inputs.dry_run }}

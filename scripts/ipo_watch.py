@@ -59,8 +59,15 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="GitHub に書かず、標準出力に出す")
     ap.add_argument("--today", help="YYYY-MM-DD（省略時は日本時間の今日）")
+    ap.add_argument("--skip-if-done", action="store_true",
+                    help="今日すでに通知済み（state.json の updated が今日）なら何もしない（予備の定期実行用）")
     ap.add_argument("--from-dir", help="保存した HTML を読む（ネットに出ない）")
     args = ap.parse_args()
+    if args.skip_if_done and not args.dry_run and STATE.exists():
+        _today = date.fromisoformat(args.today) if args.today else datetime.now(ZoneInfo("Asia/Tokyo")).date()
+        if json.loads(STATE.read_text(encoding="utf-8")).get("updated") == _today.isoformat():
+            print("[ipo] 今日はもう実行済みなので何もしない")
+            return 0
 
     today = date.fromisoformat(args.today) if args.today else datetime.now(ZoneInfo("Asia/Tokyo")).date()
     settings, mention = load_settings()
