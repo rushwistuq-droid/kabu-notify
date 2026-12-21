@@ -124,7 +124,7 @@ def render_events(events: list[Event], picks: dict[date, tuple[list[Pick], list[
 
 def render_board(rds: list[RecordDate], today: date, picks: dict[date, tuple[list[Pick], list[Pick]]]) -> str:
     lines = [
-        f"更新: {d(today)}（毎朝7時台に自動更新。やることがある日はコメントで通知）\n",
+        f"更新: {d(today)}（毎朝5〜8時に自動更新。やることがある日はコメントで通知）\n",
         "## 今後の権利日\n",
         "| 権利日 | 優待銘柄数 | SBI 売建開始(15営業日) | 楽天 売建開始(14日) | 権利付最終日 | 貸株料の日数 |",
         "|---|--:|---|---|---|--:|",

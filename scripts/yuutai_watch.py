@@ -149,7 +149,8 @@ def main() -> int:
             built.append(make_pick(c, rd, s, info, div))
         picks[rd.record] = rank(built, s)
 
-    events = events_for(rds, today, s)
+    # 候補が1件もない権利日は、やることがないので知らせない
+    events = [e for e in events_for(rds, today, s) if picks.get(e.rd.record, ([], []))[0]]
     note = render_events(events, picks)
     board = render_board(upcoming(rds, today), today, picks)
 
