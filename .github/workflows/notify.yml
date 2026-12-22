@@ -1,8 +1,9 @@
 name: notify
 
-# 毎朝 5:23(日本時間)に、IPO と株主優待クロスの予定を読んで GitHub Issue を更新する。
-# GitHub の定期実行は混雑で数時間遅れることがあるので、6:41 と 7:53 にも予備で起動し、
-# その日すでに通知済みなら何もしない（同じ通知が二重に届かない）。
+# 毎朝、IPO と株主優待クロスの予定を読んで GitHub Issue を更新する。
+# GitHub の定期実行は遅れたり起動しなかったりするので、毎朝 5:17(日本時間)に Claude の定期タスクが
+# workflow_dispatch（skip_if_done=true）で起動する。GitHub の定期実行（5:23・6:41・7:53）は予備。
+# どの起動でも、その日すでに通知済みなら何もしない（同じ通知が二重に届かない）。
 #  - IPO カレンダー（自動更新）: BBの開始・締切前日・締切、抽選結果、購入締切、上場前日
 #  - 優待クロス カレンダー（自動更新）: SBI・楽天の売建開始、権利付最終日の前日と当日、現渡し
 # やることがある日はコメントで知らせる（GitHub の通知・メール・アプリに届く）。
@@ -17,6 +18,10 @@ on:
     inputs:
       dry_run:
         description: "Issue を更新せず、実行サマリーに出すだけ"
+        type: boolean
+        default: false
+      skip_if_done:
+        description: "今日すでに通知済みなら何もしない（Claude の定期タスクからの起動用）"
         type: boolean
         default: false
       ping:
@@ -65,7 +70,7 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python scripts/ipo_watch.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ github.event_name == 'schedule' && '--skip-if-done' || '' }}
+        run: python scripts/ipo_watch.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ (github.event_name == 'schedule' || inputs.skip_if_done) && '--skip-if-done' || '' }}
 
       - name: Shareholder-perk cross schedule
         id: yuutai
@@ -73,7 +78,7 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python scripts/yuutai_watch.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ github.event_name == 'schedule' && '--skip-if-done' || '' }}
+        run: python scripts/yuutai_watch.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ (github.event_name == 'schedule' || inputs.skip_if_done) && '--skip-if-done' || '' }}
 
       - name: Commit notified state
         if: ${{ !inputs.dry_run && !inputs.ping }}
